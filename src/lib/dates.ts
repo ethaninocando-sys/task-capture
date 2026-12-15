@@ -38,3 +38,8 @@ export function describeDeadline(iso: string): { label: string; tone: DeadlineTo
   if (diff < 7) return { label: date.toLocaleDateString(undefined, { weekday: 'long' }), tone: 'soon' }
   return { label: short, tone: 'later' }
 }
+
+/** Today's date in words, for the page heading (for example "Tuesday, December 15"). */
+export function todayInWords(): string {
+  return new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+}

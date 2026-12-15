@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { confetti } from '../lib/confetti'
+import { todayInWords } from '../lib/dates'
 import { KINDS, PRIORITIES } from '../lib/options'
-import type { Area, Task } from '../lib/options'
+import type { Area, Priority, Task } from '../lib/options'
 import { supabase } from '../lib/supabase'
+import { useProjects } from '../lib/useProjects'
 import { AddTaskForm } from './AddTaskForm'
 import { AreaEditor } from './AreaEditor'
 import { CalendarLink } from './CalendarLink'
 import { DailyChecklist } from './DailyChecklist'
 import { Modal } from './Modal'
+import { ProjectBoard } from './ProjectBoard'
 import { TaskRow } from './TaskRow'
 
 const ALL = 'all'
@@ -25,6 +29,9 @@ export function TaskBoard() {
   const [showDone, setShowDone] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [showCalendar, setShowCalendar] = useState(false)
+  // The task just closed with "Close it", so it can be undone for a few seconds.
+  const [undo, setUndo] = useState<Task | null>(null)
+  const { projects, missing: projectsMissing, error: projectsError, loaded: projectsLoaded, reload: reloadProjects } = useProjects()
 
   const load = useCallback(async () => {
     const [open, done, areaRows] = await Promise.all([
@@ -85,6 +92,12 @@ export function TaskBoard() {
     return () => clearTimeout(t)
   }, [toast])
 
+  useEffect(() => {
+    if (!undo) return
+    const t = setTimeout(() => setUndo(null), 7000)
+    return () => clearTimeout(t)
+  }, [undo])
+
   async function toggle(task: Task) {
     const done = !task.done
     const done_at = done ? new Date().toISOString() : null
@@ -103,6 +116,52 @@ export function TaskBoard() {
     if (error) {
       setError(`Couldn't delete: ${error.message}`)
       void load()
+    }
+  }
+
+  async function closeTask(task: Task, button: HTMLElement) {
+    const box = button.getBoundingClientRect()
+    confetti(box.left + box.width / 2, box.top + box.height / 2)
+    const done_at = new Date().toISOString()
+    setTasks((ts) => ts.map((t) => (t.id === task.id ? { ...t, done: true, done_at } : t)))
+    setUndo(task)
+    const { error } = await supabase.from('tasks').update({ done: true, done_at }).eq('id', task.id)
+    if (error) {
+      setUndo(null)
+      setError(`Couldn't close: ${error.message}`)
+      void load()
+    }
+  }
+
+  async function undoClose() {
+    if (!undo) return
+    const task = undo
+    setUndo(null)
+    setTasks((ts) => ts.map((t) => (t.id === task.id ? { ...t, done: false, done_at: null } : t)))
+    const { error } = await supabase.from('tasks').update({ done: false, done_at: null }).eq('id', task.id)
+    if (error) {
+      setError(`Couldn't undo: ${error.message}`)
+      void load()
+    }
+  }
+
+  async function setPriority(task: Task, priority: Priority) {
+    setTasks((ts) => ts.map((t) => (t.id === task.id ? { ...t, priority } : t)))
+    const { error } = await supabase.from('tasks').update({ priority }).eq('id', task.id)
+    if (error) {
+      setError(`Couldn't change priority: ${error.message}`)
+      void load()
+    }
+  }
+
+  async function setDeadline(task: Task, deadline: string | null) {
+    setTasks((ts) => ts.map((t) => (t.id === task.id ? { ...t, deadline } : t)))
+    const { error } = await supabase.from('tasks').update({ deadline }).eq('id', task.id)
+    if (error) {
+      setError(`Couldn't change the deadline: ${error.message}`)
+      void load()
+    } else {
+      setToast(deadline ? 'Deadline saved' : 'Deadline removed')
     }
   }
 
@@ -146,11 +205,22 @@ export function TaskBoard() {
     (g) => g.tasks.length > 0,
   )
   const filtered = activeArea !== ALL || kindFilter !== ALL
+  const openCount = useMemo(() => tasks.filter((t) => !t.done).length, [tasks])
+  const activeProjects = projects.filter((p) => p.status === 'active').length
+  const todayLabel = todayInWords()
 
   return (
     <div className="mx-auto min-h-dvh max-w-2xl px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-28">
       <header className="mb-6 flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">Task Capture</h1>
+        <div className="min-w-0">
+          <p className="text-xs text-muted">Task Capture</p>
+          <h1 className="text-2xl font-semibold tracking-tight">{todayLabel}</h1>
+          <p className="mt-0.5 text-sm text-muted" aria-live="polite">
+            {loading ? 'Loading…' : `${openCount} open ${openCount === 1 ? 'task' : 'tasks'}`}
+            {' · '}
+            {projectsMissing ? 'projects not set up' : projectsLoaded ? `${activeProjects} active ${activeProjects === 1 ? 'project' : 'projects'}` : '…'}
+          </p>
+        </div>
         <div className="flex items-center gap-1 sm:gap-2">
           <button
             type="button"
@@ -167,7 +237,7 @@ export function TaskBoard() {
           <button
             type="button"
             onClick={() => void supabase.auth.signOut()}
-            className="min-h-10 rounded-lg px-3 text-sm text-muted hover:bg-surface-2 hover:text-text"
+            className="min-h-10 rounded-lg px-3 text-sm whitespace-nowrap text-muted hover:bg-surface-2 hover:text-text"
           >
             Sign out
           </button>
@@ -230,7 +300,17 @@ export function TaskBoard() {
             </h2>
             <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
               {g.tasks.map((t) => (
-                <TaskRow key={t.id} task={t} areaName={nameOf(t)} onToggle={toggle} onEdit={setEditingTask} onDelete={remove} />
+                <TaskRow
+                  key={t.id}
+                  task={t}
+                  areaName={nameOf(t)}
+                  onToggle={toggle}
+                  onEdit={setEditingTask}
+                  onDelete={remove}
+                  onClose={closeTask}
+                  onSetPriority={setPriority}
+                  onSetDeadline={setDeadline}
+                />
               ))}
             </ul>
           </section>
@@ -252,13 +332,34 @@ export function TaskBoard() {
             {showDone && (
               <ul className="mt-2 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
                 {done.map((t) => (
-                  <TaskRow key={t.id} task={t} areaName={nameOf(t)} onToggle={toggle} onEdit={setEditingTask} onDelete={remove} />
+                  <TaskRow
+                  key={t.id}
+                  task={t}
+                  areaName={nameOf(t)}
+                  onToggle={toggle}
+                  onEdit={setEditingTask}
+                  onDelete={remove}
+                  onClose={closeTask}
+                  onSetPriority={setPriority}
+                  onSetDeadline={setDeadline}
+                />
                 ))}
               </ul>
             )}
           </section>
         )}
       </div>
+
+      <ProjectBoard
+        projects={projects}
+        missing={projectsMissing}
+        error={projectsError}
+        loaded={projectsLoaded}
+        tasks={tasks}
+        areas={areas}
+        onProjectsChanged={() => void reloadProjects()}
+        onTasksChanged={() => void load()}
+      />
 
       {/* Big thumb-friendly add button on phones */}
       <button
@@ -312,7 +413,23 @@ export function TaskBoard() {
         </Modal>
       )}
 
-      {toast && (
+      {undo && (
+        <div
+          role="status"
+          className="fixed bottom-24 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-full bg-accent py-2 pr-2 pl-4 text-sm text-accent-text shadow-lg sm:bottom-8"
+        >
+          <span className="truncate">Closed “{undo.title.length > 40 ? `${undo.title.slice(0, 40)}…` : undo.title}”</span>
+          <button
+            type="button"
+            onClick={() => void undoClose()}
+            className="min-h-8 shrink-0 rounded-full border border-accent-text/40 px-3 text-sm font-medium hover:bg-accent-text/10"
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
+      {toast && !undo && (
         <div
           role="status"
           className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-accent px-4 py-2 text-sm text-accent-text shadow-lg sm:bottom-8"

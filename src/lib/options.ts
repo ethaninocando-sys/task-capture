@@ -46,6 +46,23 @@ export interface Task {
   created_at: string
 }
 
+export type ProjectStatus = 'active' | 'done' | 'someday'
+
+/** A project: an outcome you want, a priority number (lower = more important) and a next step (one of your tasks). */
+export interface Project {
+  id: string
+  name: string
+  status: ProjectStatus
+  area_id: string | null
+  /** What "done" looks like. */
+  outcome: string | null
+  priority: number | null
+  /** The id of the task that is this project's next step. */
+  next_task_id: string | null
+  notes: string | null
+  created_at: string
+}
+
 export function labelFor<T extends string>(list: Option<T>[], value: string): string {
   return list.find((o) => o.value === value)?.label ?? value
 }
