@@ -9,6 +9,7 @@ import { AddTaskForm } from './AddTaskForm'
 import { AreaEditor } from './AreaEditor'
 import { CalendarLink } from './CalendarLink'
 import { DailyChecklist } from './DailyChecklist'
+import { LessonApprovals } from './LessonApprovals'
 import { Modal } from './Modal'
 import { ProjectBoard } from './ProjectBoard'
 import { TaskRow } from './TaskRow'
@@ -251,6 +252,8 @@ export function TaskBoard() {
           </button>
         </div>
       </header>
+
+      <LessonApprovals />
 
       <DailyChecklist />
 
